@@ -14,13 +14,17 @@ const UA = 'Mozilla/5.0 (compatible; WatcherBot/1.0; +https://watchforme.me)'
 type FuelType = 'petrol' | 'diesel' | 'cng'
 
 async function fetchPrice(citySourceSlug: string, fuelType: FuelType): Promise<number | null> {
-  const url = `${BASE_URL}/${fuelType}-price-in-${citySourceSlug}.html`
+  // petrolpriceindia.com dropped the .html suffix around Sep 8 2026; old URLs now 4xx
+  const url = `${BASE_URL}/${fuelType}-price-in-${citySourceSlug}/`
   try {
     const res = await fetch(url, {
       headers: { 'User-Agent': UA },
       signal: AbortSignal.timeout(8_000),
     })
-    if (!res.ok) return null
+    if (!res.ok) {
+      console.error(JSON.stringify({ event: 'india_fetch_http', url, status: res.status }))
+      return null
+    }
     const html = await res.text()
     const match = html.match(/₹([\d.]+)/)
     if (!match) return null
