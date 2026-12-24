@@ -1,7 +1,7 @@
 import { NextRequest, NextResponse } from 'next/server'
 import { z } from 'zod'
 import { Resend } from 'resend'
-import { db, dbAdmin } from '@/lib/db'
+import { dbAdmin } from '@/lib/db'
 
 
 const NOTIFY_EMAIL = 'hridaymodi.work@gmail.com'
@@ -33,7 +33,7 @@ export async function GET(request: NextRequest) {
   const type = request.nextUrl.searchParams.get('type')
   if (!type) return NextResponse.json({ count: 0 })
 
-  const { count } = await db
+  const { count } = await dbAdmin
     .from('interest_signups')
     .select('*', { count: 'exact', head: true })
     .eq('watcher_type', type)
