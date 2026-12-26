@@ -11,6 +11,12 @@ function getResend() {
   return new Resend(key)
 }
 
+// Resend reports API failures in the returned `error` instead of throwing.
+async function sendEmail(message: { from: string; to: string; subject: string; html: string }): Promise<void> {
+  const { error } = await getResend().emails.send(message)
+  if (error) throw new Error(`Resend: ${error.name}: ${error.message}`)
+}
+
 const SUBTYPE_LABELS: Record<string, string> = {
   gold_24k: '24K Gold', gold_22k: '22K Gold', gold: 'Gold', silver: 'Silver',
   petrol: 'Petrol', diesel: 'Diesel', cng: 'CNG', gasoline: 'Gasoline',
@@ -46,7 +52,7 @@ export async function sendConfirmationEmail(alert: Alert, unit: string): Promise
   const location = locationLabel(alert.country, alert.region)
   const condition = `${fuel} in ${location} ${operatorLabel(alert.operator)} ${formatValue(alert.threshold, unit, alert.operator === 'change_pct')}`
 
-  await getResend().emails.send({
+  await sendEmail({
     from: FROM,
     to: alert.email,
     subject: `Confirm your price alert: ${fuel} in ${location}`,
@@ -63,7 +69,7 @@ export async function sendTriggerEmail(alert: Alert, currentValue: number, unit:
   const sym = unit.startsWith('₹') ? '₹' : '$'
   const condition = `${operatorLabel(alert.operator)} ${formatValue(alert.threshold, unit, alert.operator === 'change_pct')}`
 
-  await getResend().emails.send({
+  await sendEmail({
     from: FROM,
     to: alert.email,
     subject: `Price alert fired: ${fuel} in ${location} is now ${sym}${formatPrice(currentValue, unit)}`,
@@ -246,5 +252,5 @@ export async function sendCronFailureEmail(hour: number, results: CronResult[]):
     <p style="margin:0;font-size:12px;color:#8a909e;">Sent automatically by WatchForMe cron monitoring.</p>
   `)
 
-  await getResend().emails.send({ from: FROM, to: OWNER, subject, html })
+  await sendEmail({ from: FROM, to: OWNER, subject, html })
 }

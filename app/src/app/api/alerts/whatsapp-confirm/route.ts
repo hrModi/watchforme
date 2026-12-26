@@ -41,7 +41,7 @@ export async function POST(request: NextRequest) {
   const signature = request.headers.get('X-Hub-Signature-256') ?? ''
   const body = await request.text()
 
-  if (!verifySignature(body, signature)) {
+  if (!(await verifySignature(body, signature))) {
     return NextResponse.json({ error: 'Invalid signature' }, { status: 401 })
   }
 
@@ -88,22 +88,20 @@ export async function POST(request: NextRequest) {
   return NextResponse.json({ status: 'ok' })
 }
 
+// Meta signs webhook bodies with the app secret, not the webhook verify token.
 async function verifySignature(body: string, signature: string): Promise<boolean> {
-  const secret = process.env.WHATSAPP_WEBHOOK_VERIFY_TOKEN
-  if (!secret) return false
+  const secret = process.env.WHATSAPP_APP_SECRET
+  const hex = /^sha256=([0-9a-f]{64})$/.exec(signature)?.[1]
+  if (!secret || !hex) return false
 
-  try {
-    const key = await crypto.subtle.importKey(
-      'raw',
-      new TextEncoder().encode(secret),
-      { name: 'HMAC', hash: 'SHA-256' },
-      false,
-      ['sign'],
-    )
-    const mac = await crypto.subtle.sign('HMAC', key, new TextEncoder().encode(body))
-    const expected = 'sha256=' + Array.from(new Uint8Array(mac)).map(b => b.toString(16).padStart(2, '0')).join('')
-    return signature === expected
-  } catch {
-    return false
-  }
+  const encoder = new TextEncoder()
+  const key = await crypto.subtle.importKey(
+    'raw',
+    encoder.encode(secret),
+    { name: 'HMAC', hash: 'SHA-256' },
+    false,
+    ['verify'],
+  )
+  const signatureBytes = Uint8Array.from(hex.match(/../g)!, byte => parseInt(byte, 16))
+  return crypto.subtle.verify('HMAC', key, signatureBytes, encoder.encode(body))
 }

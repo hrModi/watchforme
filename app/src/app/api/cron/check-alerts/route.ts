@@ -23,6 +23,7 @@ export async function POST(request: NextRequest) {
 
   let triggered = 0
   let checked = 0
+  let failed = 0
 
   for (const alert of (alerts ?? []) as Alert[]) {
     // Get the latest rate for this alert's target
@@ -57,20 +58,24 @@ export async function POST(request: NextRequest) {
       shouldTrigger = pct > alert.threshold
     }
 
-    await updateLastValue(alert.id, currentValue)
-
     if (shouldTrigger) {
-      if (alert.channel === 'email') {
-        try {
-          await sendTriggerEmail(alert, currentValue, unit)
-        } catch (err) {
-          console.error('Failed to send trigger email:', err)
-        }
+      // Only mark an alert as fired once it was delivered. On failure, leave it (and its
+      // last_value, which change_pct compares against) untouched so the next run retries.
+      try {
+        if (alert.channel !== 'email') throw new Error(`No delivery for channel: ${alert.channel}`)
+        await sendTriggerEmail(alert, currentValue, unit)
+      } catch (err) {
+        console.error(JSON.stringify({ event: 'alert_delivery_error', alert_id: alert.id, error: String(err) }))
+        failed++
+        continue
       }
+      await updateLastValue(alert.id, currentValue)
       await triggerAlert(alert.id)
       triggered++
+    } else {
+      await updateLastValue(alert.id, currentValue)
     }
   }
 
-  return NextResponse.json({ checked, triggered })
+  return NextResponse.json({ checked, triggered, failed })
 }
