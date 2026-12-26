@@ -13,6 +13,15 @@ const UA = 'Mozilla/5.0 (compatible; WatcherBot/1.0; +https://watchforme.me)'
 
 type FuelType = 'petrol' | 'diesel' | 'cng'
 
+// Back-to-back requests had every second city fail, which looks like rate limiting.
+const REQUEST_GAP_MS = 1_500
+const RETRY_GAP_MS = 4_000
+const MAX_RETRY_PASSES = 2
+// The route is killed at 300s; stop fetching early enough to always save what we have.
+const FETCH_BUDGET_MS = 240_000
+
+const sleep = (ms: number) => new Promise(resolve => setTimeout(resolve, ms))
+
 async function fetchPrice(citySourceSlug: string, fuelType: FuelType): Promise<number | null> {
   // petrolpriceindia.com dropped the .html suffix around Sep 8 2026; old URLs now 4xx
   const url = `${BASE_URL}/${fuelType}-price-in-${citySourceSlug}/`
@@ -27,10 +36,14 @@ async function fetchPrice(citySourceSlug: string, fuelType: FuelType): Promise<n
     }
     const html = await res.text()
     const match = html.match(/₹([\d.]+)/)
-    if (!match) return null
+    if (!match) {
+      console.error(JSON.stringify({ event: 'india_fetch_no_price', url }))
+      return null
+    }
     const value = parseFloat(match[1])
     return isNaN(value) ? null : value
-  } catch {
+  } catch (err) {
+    console.error(JSON.stringify({ event: 'india_fetch_exception', url, error: String(err) }))
     return null
   }
 }
@@ -38,19 +51,32 @@ async function fetchPrice(citySourceSlug: string, fuelType: FuelType): Promise<n
 export async function runIndiaFuelFetcher(fuelType: FuelType): Promise<{ success: number; failed: number }> {
   const unit = fuelType === 'cng' ? '₹/kg' : '₹/L'
   const rows: FetcherResult[] = []
-  let failed = 0
+  const deadline = Date.now() + FETCH_BUDGET_MS
 
-  for (const city of INDIA_CITIES) {
-    const slug = city.sourceSlug ?? city.slug
-    if (slug === 'skip') continue
+  // First pass covers every city; later passes retry only the ones that failed, more slowly.
+  let pending = INDIA_CITIES.filter(city => city.sourceSlug !== 'skip')
+  for (let pass = 0; pass <= MAX_RETRY_PASSES && pending.length > 0; pass++) {
+    const stillFailing: typeof pending = []
+    for (const [i, city] of pending.entries()) {
+      if (Date.now() >= deadline) {
+        stillFailing.push(...pending.slice(i))
+        break
+      }
+      if (pass > 0 || i > 0) await sleep(pass === 0 ? REQUEST_GAP_MS : RETRY_GAP_MS)
 
-    const price = await fetchPrice(slug, fuelType)
-    if (price === null) {
-      console.error(JSON.stringify({ event: 'india_fetch_error', city: city.slug, fuelType }))
-      failed++
-      continue
+      const price = await fetchPrice(city.sourceSlug ?? city.slug, fuelType)
+      if (price === null) {
+        stillFailing.push(city)
+        continue
+      }
+      rows.push({ country: 'IN', region: city.slug, subtype: fuelType, value: price, unit, source: SOURCE })
     }
-    rows.push({ country: 'IN', region: city.slug, subtype: fuelType, value: price, unit, source: SOURCE })
+    pending = stillFailing
+  }
+
+  const failed = pending.length
+  for (const city of pending) {
+    console.error(JSON.stringify({ event: 'india_fetch_error', city: city.slug, fuelType }))
   }
 
   if (rows.length === 0) {
